@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -25,7 +26,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -33,8 +33,14 @@ import kotlin.math.abs
 class FloatingService : Service() {
 
     private lateinit var windowManager: WindowManager
+    private val handler = Handler(Looper.getMainLooper())
     private var boton: TextView? = null
     private var vistaPrevia: View? = null
+
+    private var calibracion: CalibracionView? = null
+    private var botonListo: TextView? = null
+    private var calibrando = false
+    private var tableroGuardado: Tablero? = null
 
     private var proyeccion: MediaProjection? = null
     private var pantalla: VirtualDisplay? = null
@@ -75,7 +81,7 @@ class FloatingService : Service() {
         try {
             val datos = CaptureHolder.data
             if (datos == null) {
-                mostrarVistaPrevia("Falta el permiso de captura.\nVuelve a la app y usa el botón 2.", null)
+                mostrarMensaje("Falta el permiso de captura.\nVuelve a la app y usa el botón 2.", false)
                 return
             }
             if (Build.VERSION.SDK_INT >= 30) {
@@ -96,7 +102,7 @@ class FloatingService : Service() {
                 override fun onStop() {
                     stopSelf()
                 }
-            }, Handler(Looper.getMainLooper()))
+            }, handler)
             proyeccion = p
 
             val l = ImageReader.newInstance(anchoPantalla, altoPantalla, PixelFormat.RGBA_8888, 2)
@@ -112,7 +118,7 @@ class FloatingService : Service() {
                 null
             )
         } catch (e: Exception) {
-            mostrarVistaPrevia("Error al iniciar la captura:\n${e.message}", null)
+            mostrarMensaje("Error al iniciar la captura:\n${e.message}", false)
         }
     }
 
@@ -143,36 +149,210 @@ class FloatingService : Service() {
         return ultimaCaptura
     }
 
+    // Esconde el boton, espera medio segundo y toma la captura.
+    private fun capturarSinBoton(accion: (Bitmap?) -> Unit) {
+        cerrarVistaPrevia()
+        boton?.visibility = View.INVISIBLE
+        handler.postDelayed({
+            val bmp = try {
+                obtenerCaptura()
+            } catch (e: Exception) {
+                null
+            }
+            boton?.visibility = View.VISIBLE
+            accion(bmp)
+        }, 500)
+    }
+
+    private fun tableroActual(): Tablero {
+        return tableroGuardado ?: Tablero(0, (altoPantalla * 0.272).toInt(), anchoPantalla)
+    }
+
     private fun alTocar() {
+        if (calibrando) return
         if (vistaPrevia != null) {
             cerrarVistaPrevia()
-            return
-        }
-        val bmp = try {
-            obtenerCaptura()
-        } catch (e: Exception) {
-            null
-        }
-        if (bmp == null) {
-            mostrarVistaPrevia("No se pudo capturar la pantalla.\nToca para cerrar.", null)
         } else {
-            mostrarVistaPrevia(
-                "Captura correcta: ${bmp.width} x ${bmp.height} px\nToca para cerrar",
-                bmp
-            )
+            mostrarMenu()
         }
     }
 
-    private fun mostrarVistaPrevia(mensaje: String, bmp: Bitmap?) {
-        cerrarVistaPrevia()
+    private fun aprenderPiezas() {
+        capturarSinBoton { bmp ->
+            if (bmp == null) {
+                mostrarMensaje("No se pudo capturar la pantalla.", false)
+            } else {
+                val error = BoardRecognizer.aprender(bmp, tableroActual())
+                if (error == null) {
+                    mostrarMensaje("Piezas aprendidas: 12 de 12 ✓\n\nAhora haz una jugada y usa \"Leer posición\".", false)
+                } else {
+                    mostrarMensaje("No se pudo aprender:\n$error", false)
+                }
+            }
+        }
+    }
+
+    private fun leerPosicion() {
+        if (!BoardRecognizer.listo()) {
+            mostrarMensaje("Primero usa \"Aprender piezas\"\ncon la posición inicial.", false)
+            return
+        }
+        capturarSinBoton { bmp ->
+            if (bmp == null) {
+                mostrarMensaje("No se pudo capturar la pantalla.", false)
+            } else {
+                val g = BoardRecognizer.leer(bmp, tableroActual())
+                val dibujo = StringBuilder()
+                for (f in 0 until 8) {
+                    for (c in 0 until 8) {
+                        dibujo.append(if (g[f][c] == ' ') '.' else g[f][c]).append(' ')
+                    }
+                    dibujo.append('\n')
+                }
+                val fen = BoardRecognizer.aFen(g)
+                val texto = "Así leí el tablero (como se ve en pantalla):\n\n$dibujo\n" +
+                    (if (fen != null) "FEN:\n$fen" else "No encontré un rey de cada color.\nRevisa la calibración.")
+                mostrarMensaje(texto, true)
+            }
+        }
+    }
+
+    private fun iniciarCalibracion() {
+        if (calibrando) return
+        calibrando = true
+        boton?.visibility = View.INVISIBLE
         val d = resources.displayMetrics.density
 
-        val texto = TextView(this).apply {
-            text = mensaje
+        val cal = CalibracionView(this)
+        val pCal = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+        windowManager.addView(cal, pCal)
+        calibracion = cal
+
+        val listo = TextView(this).apply {
+            text = "✔ Listo: el marco cubre el tablero"
             textSize = 16f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, (8 * d).toInt())
+            setPadding((20 * d).toInt(), (14 * d).toInt(), (20 * d).toInt(), (14 * d).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FF2E7D32"))
+                setStroke((2 * d).toInt(), Color.WHITE)
+                cornerRadius = 12 * d
+            }
+            setOnClickListener { terminarCalibracion() }
+        }
+        val pListo = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (80 * d).toInt()
+        }
+        windowManager.addView(listo, pListo)
+        botonListo = listo
+    }
+
+    private fun terminarCalibracion() {
+        val cal = calibracion
+        if (cal != null) {
+            val t = cal.tablero()
+            val pos = IntArray(2)
+            cal.getLocationOnScreen(pos)
+            tableroGuardado = Tablero(t.x + pos[0], t.y + pos[1], t.lado)
+        }
+        calibracion?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        botonListo?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        calibracion = null
+        botonListo = null
+        calibrando = false
+        boton?.visibility = View.VISIBLE
+        val t = tableroGuardado
+        if (t != null) {
+            mostrarMensaje("Tablero guardado ✓\nPosición: ${t.x}, ${t.y}\nTamaño: ${t.lado} px", false)
+        }
+    }
+
+    private fun botonMenu(texto: String, accion: () -> Unit): TextView {
+        val d = resources.displayMetrics.density
+        return TextView(this).apply {
+            text = texto
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding((24 * d).toInt(), (14 * d).toInt(), (24 * d).toInt(), (14 * d).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FF2E7D32"))
+                cornerRadius = 10 * d
+            }
+            setOnClickListener { accion() }
+        }
+    }
+
+    private fun mostrarMenu() {
+        cerrarVistaPrevia()
+        val d = resources.displayMetrics.density
+        val capa = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EE000000"))
+                setStroke((2 * d).toInt(), Color.WHITE)
+                cornerRadius = 12 * d
+            }
+        }
+        val opciones = listOf(
+            botonMenu("1. Calibrar tablero") {
+                cerrarVistaPrevia()
+                iniciarCalibracion()
+            },
+            botonMenu("2. Aprender piezas") { aprenderPiezas() },
+            botonMenu("3. Leer posición") { leerPosicion() },
+            botonMenu("Cerrar") { cerrarVistaPrevia() }
+        )
+        for (b in opciones) {
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, 0, 0, (8 * d).toInt())
+            capa.addView(b, lp)
+        }
+        agregarPanel(capa)
+    }
+
+    private fun mostrarMensaje(mensaje: String, monoespaciado: Boolean) {
+        cerrarVistaPrevia()
+        val d = resources.displayMetrics.density
+        val texto = TextView(this).apply {
+            text = mensaje
+            textSize = if (monoespaciado) 15f else 16f
+            if (monoespaciado) typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            gravity = if (monoespaciado) Gravity.START else Gravity.CENTER
+            setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
         }
         val capa = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -184,18 +364,18 @@ class FloatingService : Service() {
                 cornerRadius = 12 * d
             }
             addView(texto)
+            addView(TextView(context).apply {
+                text = "Toca para cerrar"
+                textSize = 13f
+                setTextColor(Color.LTGRAY)
+                gravity = Gravity.CENTER
+            })
+            setOnClickListener { cerrarVistaPrevia() }
         }
-        if (bmp != null) {
-            val ancho = (resources.displayMetrics.widthPixels * 0.6).toInt()
-            val alto = (ancho.toFloat() * bmp.height / bmp.width).toInt()
-            val imagen = ImageView(this).apply {
-                setImageBitmap(bmp)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }
-            capa.addView(imagen, LinearLayout.LayoutParams(ancho, alto))
-        }
-        capa.setOnClickListener { cerrarVistaPrevia() }
+        agregarPanel(capa)
+    }
 
+    private fun agregarPanel(capa: View) {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -244,7 +424,7 @@ class FloatingService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 0
-            y = (200 * densidad).toInt()
+            y = (120 * densidad).toInt()
         }
 
         var inicioX = 0
@@ -287,7 +467,20 @@ class FloatingService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         cerrarVistaPrevia()
+        calibracion?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        botonListo?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
         boton?.let {
             try {
                 windowManager.removeView(it)
