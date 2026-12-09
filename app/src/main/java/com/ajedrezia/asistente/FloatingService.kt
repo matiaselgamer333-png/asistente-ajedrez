@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -29,6 +32,58 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+class FlechaView(
+    context: Context,
+    private val x1: Float,
+    private val y1: Float,
+    private val x2: Float,
+    private val y2: Float
+) : View(context) {
+
+    private val d = resources.displayMetrics.density
+    private val linea = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6E040FB")
+        style = Paint.Style.STROKE
+        strokeWidth = 12 * d
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val relleno = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6E040FB")
+        style = Paint.Style.FILL
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val pos = IntArray(2)
+        getLocationOnScreen(pos)
+        canvas.translate(-pos[0].toFloat(), -pos[1].toFloat())
+
+        val ang = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+        val largoPunta = 46 * d
+        val baseX = x2 - (largoPunta * 0.8 * cos(ang)).toFloat()
+        val baseY = y2 - (largoPunta * 0.8 * sin(ang)).toFloat()
+
+        canvas.drawCircle(x1, y1, 14 * d, relleno)
+        canvas.drawLine(x1, y1, baseX, baseY, linea)
+
+        val path = Path()
+        path.moveTo(x2, y2)
+        path.lineTo(
+            x2 - (largoPunta * cos(ang - 0.5)).toFloat(),
+            y2 - (largoPunta * sin(ang - 0.5)).toFloat()
+        )
+        path.lineTo(
+            x2 - (largoPunta * cos(ang + 0.5)).toFloat(),
+            y2 - (largoPunta * sin(ang + 0.5)).toFloat()
+        )
+        path.close()
+        canvas.drawPath(path, relleno)
+    }
+}
 
 class FloatingService : Service() {
 
@@ -36,6 +91,10 @@ class FloatingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var boton: TextView? = null
     private var vistaPrevia: View? = null
+    private var flecha: View? = null
+    private val quitarFlecha = Runnable { cerrarFlecha() }
+
+    private val motor by lazy { StockfishEngine(this) }
 
     private var calibracion: CalibracionView? = null
     private var botonListo: TextView? = null
@@ -149,9 +208,10 @@ class FloatingService : Service() {
         return ultimaCaptura
     }
 
-    // Esconde el boton, espera medio segundo y toma la captura.
+    // Esconde el boton y la flecha, espera medio segundo y toma la captura.
     private fun capturarSinBoton(accion: (Bitmap?) -> Unit) {
         cerrarVistaPrevia()
+        cerrarFlecha()
         boton?.visibility = View.INVISIBLE
         handler.postDelayed({
             val bmp = try {
@@ -184,7 +244,7 @@ class FloatingService : Service() {
             } else {
                 val error = BoardRecognizer.aprender(bmp, tableroActual())
                 if (error == null) {
-                    mostrarMensaje("Piezas aprendidas: 12 de 12 ✓\n\nAhora haz una jugada y usa \"Leer posición\".", false)
+                    mostrarMensaje("Piezas aprendidas: 12 de 12 ✓\n\nYa puedes usar \"4. Mejor jugada\".", false)
                 } else {
                     mostrarMensaje("No se pudo aprender:\n$error", false)
                 }
@@ -217,9 +277,104 @@ class FloatingService : Service() {
         }
     }
 
+    private fun calcularMejorJugada() {
+        if (!BoardRecognizer.listo()) {
+            mostrarMensaje("Primero usa \"Aprender piezas\"\ncon la posición inicial.", false)
+            return
+        }
+        capturarSinBoton { bmp ->
+            if (bmp == null) {
+                mostrarMensaje("No se pudo capturar la pantalla.", false, true)
+                return@capturarSinBoton
+            }
+            val g = BoardRecognizer.leer(bmp, tableroActual())
+            val fen = BoardRecognizer.aFen(g)
+            if (fen == null) {
+                mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
+                return@capturarSinBoton
+            }
+            mostrarMensaje("Pensando...", false, true)
+            Thread {
+                val r = motor.mejorJugada(fen, 1500)
+                handler.post { mostrarResultado(fen, r) }
+            }.start()
+        }
+    }
+
+    private fun mostrarResultado(fen: String, r: Resultado) {
+        val j = r.jugada
+        if (j == null || j.length < 4) {
+            mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
+            return
+        }
+        // El turno del FEN es "w" cuando tus piezas blancas estan abajo en pantalla.
+        val blancasAbajo = fen.split(" ")[1] == "w"
+        val t = tableroActual()
+        val casilla = t.lado / 8f
+
+        fun centro(archivo: Int, rango: Int): Pair<Float, Float> {
+            val col = if (blancasAbajo) archivo else 7 - archivo
+            val fila = if (blancasAbajo) 8 - rango else rango - 1
+            return Pair(t.x + (col + 0.5f) * casilla, t.y + (fila + 0.5f) * casilla)
+        }
+
+        val a1 = j[0] - 'a'
+        val r1 = j[1] - '0'
+        val a2 = j[2] - 'a'
+        val r2 = j[3] - '0'
+        if (a1 !in 0..7 || a2 !in 0..7 || r1 !in 1..8 || r2 !in 1..8) {
+            mostrarMensaje("Jugada no entendida: $j", false, true)
+            return
+        }
+        val desde = centro(a1, r1)
+        val hasta = centro(a2, r2)
+        mostrarFlecha(desde.first, desde.second, hasta.first, hasta.second)
+
+        val corona = if (j.length > 4) "\n(corona a ${j[4].uppercaseChar()})" else ""
+        val eval = if (r.evaluacion.isNotEmpty()) "\nEvaluación: ${r.evaluacion}" else ""
+        mostrarMensaje(
+            "Mejor jugada: ${j.substring(0, 2)} → ${j.substring(2, 4)}$corona$eval",
+            false,
+            true
+        )
+    }
+
+    private fun mostrarFlecha(x1: Float, y1: Float, x2: Float, y2: Float) {
+        cerrarFlecha()
+        val v = FlechaView(this, x1, y1, x2, y2)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+        windowManager.addView(v, params)
+        flecha = v
+        handler.removeCallbacks(quitarFlecha)
+        handler.postDelayed(quitarFlecha, 20000)
+    }
+
+    private fun cerrarFlecha() {
+        handler.removeCallbacks(quitarFlecha)
+        flecha?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        flecha = null
+    }
+
     private fun iniciarCalibracion() {
         if (calibrando) return
         calibrando = true
+        cerrarFlecha()
         boton?.visibility = View.INVISIBLE
         val d = resources.displayMetrics.density
 
@@ -330,6 +485,7 @@ class FloatingService : Service() {
             },
             botonMenu("2. Aprender piezas") { aprenderPiezas() },
             botonMenu("3. Leer posición") { leerPosicion() },
+            botonMenu("4. Mejor jugada") { calcularMejorJugada() },
             botonMenu("Cerrar") { cerrarVistaPrevia() }
         )
         for (b in opciones) {
@@ -340,15 +496,15 @@ class FloatingService : Service() {
             lp.setMargins(0, 0, 0, (8 * d).toInt())
             capa.addView(b, lp)
         }
-        agregarPanel(capa)
+        agregarPanel(capa, false)
     }
 
-    private fun mostrarMensaje(mensaje: String, monoespaciado: Boolean) {
+    private fun mostrarMensaje(mensaje: String, monoespaciado: Boolean, abajo: Boolean = false) {
         cerrarVistaPrevia()
         val d = resources.displayMetrics.density
         val texto = TextView(this).apply {
             text = mensaje
-            textSize = if (monoespaciado) 15f else 16f
+            textSize = if (monoespaciado) 15f else 18f
             if (monoespaciado) typeface = Typeface.MONOSPACE
             setTextColor(Color.WHITE)
             gravity = if (monoespaciado) Gravity.START else Gravity.CENTER
@@ -372,10 +528,11 @@ class FloatingService : Service() {
             })
             setOnClickListener { cerrarVistaPrevia() }
         }
-        agregarPanel(capa)
+        agregarPanel(capa, abajo)
     }
 
-    private fun agregarPanel(capa: View) {
+    private fun agregarPanel(capa: View, abajo: Boolean) {
+        val d = resources.displayMetrics.density
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -383,115 +540,7 @@ class FloatingService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
-        }
-        windowManager.addView(capa, params)
-        vistaPrevia = capa
-    }
-
-    private fun cerrarVistaPrevia() {
-        vistaPrevia?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (e: Exception) {
-            }
-        }
-        vistaPrevia = null
-    }
-
-    private fun mostrarBoton() {
-        val densidad = resources.displayMetrics.density
-        val tamano = (64 * densidad).toInt()
-
-        val vista = TextView(this).apply {
-            text = "♞"
-            textSize = 28f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC2E7D32"))
-                setStroke((2 * densidad).toInt(), Color.WHITE)
-            }
-        }
-
-        val params = WindowManager.LayoutParams(
-            tamano,
-            tamano,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = (120 * densidad).toInt()
-        }
-
-        var inicioX = 0
-        var inicioY = 0
-        var toqueX = 0f
-        var toqueY = 0f
-        var movido = false
-
-        vista.setOnClickListener { alTocar() }
-
-        vista.setOnTouchListener { v, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    inicioX = params.x
-                    inicioY = params.y
-                    toqueX = ev.rawX
-                    toqueY = ev.rawY
-                    movido = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (ev.rawX - toqueX).toInt()
-                    val dy = (ev.rawY - toqueY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) movido = true
-                    params.x = inicioX + dx
-                    params.y = inicioY + dy
-                    windowManager.updateViewLayout(v, params)
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!movido) v.performClick()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        windowManager.addView(vista, params)
-        boton = vista
-    }
-
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        cerrarVistaPrevia()
-        calibracion?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (e: Exception) {
-            }
-        }
-        botonListo?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (e: Exception) {
-            }
-        }
-        boton?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (e: Exception) {
-            }
-        }
-        boton = null
-        pantalla?.release()
-        lector?.close()
-        proyeccion?.stop()
-        ultimaCaptura = null
-        super.onDestroy()
-    }
-}
+            if (abajo) {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (90 * d).toInt()
+           
