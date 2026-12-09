@@ -543,4 +543,117 @@ class FloatingService : Service() {
             if (abajo) {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 y = (90 * d).toInt()
-           
+             } else {
+                gravity = Gravity.CENTER
+            }
+        }
+        windowManager.addView(capa, params)
+        vistaPrevia = capa
+    }
+
+    private fun cerrarVistaPrevia() {
+        vistaPrevia?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        vistaPrevia = null
+    }    private fun mostrarBoton() {
+        val densidad = resources.displayMetrics.density
+        val tamano = (64 * densidad).toInt()
+
+        val vista = TextView(this).apply {
+            text = "♞"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#CC2E7D32"))
+                setStroke((2 * densidad).toInt(), Color.WHITE)
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            tamano,
+            tamano,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = (120 * densidad).toInt()
+        }
+
+        var inicioX = 0
+        var inicioY = 0
+        var toqueX = 0f
+        var toqueY = 0f
+        var movido = false
+
+        vista.setOnClickListener { alTocar() }
+
+        vista.setOnTouchListener { v, ev ->
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    inicioX = params.x
+                    inicioY = params.y
+                    toqueX = ev.rawX
+                    toqueY = ev.rawY
+                    movido = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (ev.rawX - toqueX).toInt()
+                    val dy = (ev.rawY - toqueY).toInt()
+                    if (abs(dx) > 10 || abs(dy) > 10) movido = true
+                    params.x = inicioX + dx
+                    params.y = inicioY + dy
+                    windowManager.updateViewLayout(v, params)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!movido) v.performClick()
+                    true
+                }
+                else -> false
+            }
+        }
+
+        windowManager.addView(vista, params)
+        boton = vista
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        cerrarVistaPrevia()
+        cerrarFlecha()
+        calibracion?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        botonListo?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        boton?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (e: Exception) {
+            }
+        }
+        boton = null
+        Thread { motor.detener() }.start()
+        pantalla?.release()
+        lector?.close()
+        proyeccion?.stop()
+        ultimaCaptura = null
+        super.onDestroy()
+    }
+}         
