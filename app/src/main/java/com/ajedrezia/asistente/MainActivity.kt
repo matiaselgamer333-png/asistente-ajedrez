@@ -1,8 +1,10 @@
 package com.ajedrezia.asistente
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,12 +18,13 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     private lateinit var estado: TextView
+    private val codigoCaptura = 100
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val titulo = TextView(this).apply {
-            text = "Asistente de Ajedrez v0.2\n\nEtapa 2: botón flotante"
+            text = "Asistente de Ajedrez v0.3\n\nEtapa 3: captura de pantalla"
             textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(Color.BLACK)
@@ -46,7 +49,7 @@ class MainActivity : Activity() {
         }
 
         val botonIniciar = Button(this).apply {
-            text = "2. Mostrar botón flotante"
+            text = "2. Permitir captura y mostrar botón"
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     Toast.makeText(
@@ -55,17 +58,9 @@ class MainActivity : Activity() {
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
-                    val servicio = Intent(this@MainActivity, FloatingService::class.java)
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        startForegroundService(servicio)
-                    } else {
-                        startService(servicio)
-                    }
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Listo. Sal de la app y verás el botón verde.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                        as MediaProjectionManager
+                    startActivityForResult(mpm.createScreenCaptureIntent(), codigoCaptura)
                 }
             }
         }
@@ -88,6 +83,30 @@ class MainActivity : Activity() {
             addView(botonDetener)
         }
         setContentView(capa)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == codigoCaptura) {
+            if (resultCode == RESULT_OK && data != null) {
+                CaptureHolder.resultCode = resultCode
+                CaptureHolder.data = data
+                val servicio = Intent(this, FloatingService::class.java)
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(servicio)
+                } else {
+                    startService(servicio)
+                }
+                Toast.makeText(
+                    this,
+                    "Listo. Sal de la app y toca el botón verde en tu juego.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                Toast.makeText(this, "No se dio permiso de captura", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onResume() {
