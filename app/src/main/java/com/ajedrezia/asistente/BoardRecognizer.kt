@@ -9,7 +9,7 @@ object BoardRecognizer {
 
     private const val N = 16
     private const val UMBRAL_VACIO = 8f
-    private val plantillas = HashMap<Char, FloatArray>()
+    val plantillas = HashMap<Char, FloatArray>()
 
     fun listo(): Boolean = plantillas.size == 12
 
