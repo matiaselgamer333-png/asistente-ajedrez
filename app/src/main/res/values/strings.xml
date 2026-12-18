@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Asistente Ajedrez</string>
+    <string name="accessibility_service_description">Permite ejecutar una sola jugada sobre el tablero cuando el usuario lo confirma.</string>
+</resources>
