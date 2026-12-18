@@ -92,11 +92,20 @@ object BoardRecognizer {
 
     private fun clasificar(f: FloatArray): Char {
         if (f.sum() < UMBRAL_VACIO) return ' '
+        val oscurosObservados = f.sliceArray(0 until N * N).sum()
+        val blancosObservados = f.sliceArray(N * N until N * N * 2).sum()
+        val contrasteObservado = blancosObservados - oscurosObservados
         var mejor = ' '
         var mejorDist = Float.MAX_VALUE
         for ((letra, p) in plantillas) {
             var d = 0f
             for (i in f.indices) d += abs(f[i] - p[i])
+            // Los peones blancos y negros tienen una silueta muy parecida.
+            // Añadimos el contraste de tinta para evitar cruzar el color.
+            val oscurosPlantilla = p.sliceArray(0 until N * N).sum()
+            val blancosPlantilla = p.sliceArray(N * N until N * N * 2).sum()
+            val contrastePlantilla = blancosPlantilla - oscurosPlantilla
+            d += abs(contrasteObservado - contrastePlantilla) * 2f
             if (d < mejorDist) {
                 mejorDist = d
                 mejor = letra
