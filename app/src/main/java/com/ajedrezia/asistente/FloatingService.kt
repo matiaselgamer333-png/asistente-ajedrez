@@ -208,8 +208,8 @@ class FloatingService : Service() {
         return ultimaCaptura
     }
 
-    // Esconde el boton y la flecha, espera medio segundo y toma la captura.
-    private fun capturarSinBoton(accion: (Bitmap?) -> Unit) {
+    // Esconde el boton y la flecha antes de tomar la captura.
+    private fun capturarSinBoton(esperaMs: Long = 500L, accion: (Bitmap?) -> Unit) {
         cerrarVistaPrevia()
         cerrarFlecha()
         boton?.visibility = View.INVISIBLE
@@ -221,7 +221,7 @@ class FloatingService : Service() {
             }
             boton?.visibility = View.VISIBLE
             accion(bmp)
-        }, 500)
+        }, esperaMs)
     }
 
     private fun tableroActual(): Tablero {
@@ -277,12 +277,13 @@ class FloatingService : Service() {
         }
     }
 
-    private fun calcularMejorJugada() {
+    private fun calcularMejorJugada(milisegundos: Int, nombreModo: String) {
         if (!BoardRecognizer.listo()) {
             mostrarMensaje("Primero usa \"Aprender piezas\"\ncon la posición inicial.", false)
             return
         }
-        capturarSinBoton { bmp ->
+        val esperaCaptura = if (milisegundos <= 500) 250L else 500L
+        capturarSinBoton(esperaCaptura) { bmp ->
             if (bmp == null) {
                 mostrarMensaje("No se pudo capturar la pantalla.", false, true)
                 return@capturarSinBoton
@@ -293,9 +294,9 @@ class FloatingService : Service() {
                 mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
                 return@capturarSinBoton
             }
-            mostrarMensaje("Pensando...", false, true)
+            mostrarMensaje("Pensando ($nombreModo)...", false, true)
             Thread {
-                val r = motor.mejorJugada(fen, 1500)
+                val r = motor.mejorJugada(fen, milisegundos)
                 handler.post { mostrarResultado(fen, r) }
             }.start()
         }
@@ -485,7 +486,8 @@ class FloatingService : Service() {
             },
             botonMenu("2. Aprender piezas") { aprenderPiezas() },
             botonMenu("3. Leer posición") { leerPosicion() },
-            botonMenu("4. Mejor jugada") { calcularMejorJugada() },
+            botonMenu("4. Mejor jugada (precisa)") { calcularMejorJugada(1500, "precisa") },
+            botonMenu("5. Mejor jugada (rápida)") { calcularMejorJugada(500, "rápida") },
             botonMenu("Cerrar") { cerrarVistaPrevia() }
         )
         for (b in opciones) {
