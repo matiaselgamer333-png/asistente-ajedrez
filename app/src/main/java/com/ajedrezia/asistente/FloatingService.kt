@@ -282,7 +282,9 @@ class FloatingService : Service() {
             mostrarMensaje("Primero usa \"Aprender piezas\"\ncon la posición inicial.", false)
             return
         }
-        val esperaCaptura = if (milisegundos <= 500) 250L else 500L
+        // Android necesita un instante para entregar un fotograma nuevo después
+        // de ocultar la superposición; 500 ms evita analizar una captura vieja.
+        val esperaCaptura = if (milisegundos <= 500) 500L else 500L
         capturarSinBoton(esperaCaptura) { bmp ->
             if (bmp == null) {
                 mostrarMensaje("No se pudo capturar la pantalla.", false, true)
