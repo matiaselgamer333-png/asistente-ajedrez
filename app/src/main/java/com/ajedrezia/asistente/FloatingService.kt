@@ -24,11 +24,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -304,6 +306,106 @@ class FloatingService : Service() {
         }
     }
 
+    private fun ejecutarUnaJugada() {
+        if (AjedrezAccessibilityService.instancia == null) {
+            mostrarMensaje("Activa primero el servicio de accesibilidad de Asistente Ajedrez.", false)
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            } catch (e: Exception) {
+            }
+            return
+        }
+        if (!BoardRecognizer.listo()) {
+            mostrarMensaje("Primero usa \"Aprender piezas\"\ncon la posición inicial.", false)
+            return
+        }
+        capturarSinBoton { bmp ->
+            if (bmp == null) {
+                mostrarMensaje("No se pudo capturar la pantalla.", false, true)
+                return@capturarSinBoton
+            }
+            val g = BoardRecognizer.leer(bmp, tableroActual())
+            val fen = BoardRecognizer.aFen(g)
+            if (fen == null) {
+                mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
+                return@capturarSinBoton
+            }
+            mostrarMensaje("Calculando una jugada para confirmar...", false, true)
+            Thread {
+                val r = motor.mejorJugada(fen, 500)
+                handler.post {
+                    val j = r.jugada
+                    if (j == null || j.length < 4) {
+                        mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
+                    } else {
+                        mostrarConfirmacionJugada(fen, j, r.evaluacion)
+                    }
+                }
+            }.start()
+        }
+    }
+
+    private fun mostrarConfirmacionJugada(fen: String, jugada: String, evaluacion: String) {
+        val blancasAbajo = fen.split(" ")[1] == "w"
+        val t = tableroActual()
+        val casilla = t.lado / 8f
+        fun centro(archivo: Int, rango: Int): Pair<Float, Float> {
+            val col = if (blancasAbajo) archivo else 7 - archivo
+            val fila = if (blancasAbajo) 8 - rango else rango - 1
+            return Pair(t.x + (col + 0.5f) * casilla, t.y + (fila + 0.5f) * casilla)
+        }
+        val a1 = jugada[0] - 'a'
+        val r1 = jugada[1] - '0'
+        val a2 = jugada[2] - 'a'
+        val r2 = jugada[3] - '0'
+        if (a1 !in 0..7 || a2 !in 0..7 || r1 !in 1..8 || r2 !in 1..8) {
+            mostrarMensaje("Jugada no entendida: $jugada", false, true)
+            return
+        }
+        val desde = centro(a1, r1)
+        val hasta = centro(a2, r2)
+        cerrarVistaPrevia()
+        val d = resources.displayMetrics.density
+        val capa = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (12 * d).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#EE000000"))
+                setStroke((2 * d).toInt(), Color.WHITE)
+                cornerRadius = 12 * d
+            }
+        }
+        capa.addView(TextView(this).apply {
+            text = "¿Ejecutar una sola jugada?\n\n${jugada.substring(0, 2)} → ${jugada.substring(2, 4)}" +
+                if (evaluacion.isNotEmpty()) "\nEvaluación: $evaluacion" else ""
+            textSize = 19f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (14 * d).toInt())
+        })
+        capa.addView(Button(this).apply {
+            text = "Ejecutar jugada"
+            setOnClickListener {
+                cerrarVistaPrevia()
+                mostrarMensaje("Ejecutando $jugada...", false, true)
+                AjedrezAccessibilityService.instancia?.arrastrar(desde.first, desde.second, hasta.first, hasta.second) { ok ->
+                    handler.post {
+                        if (ok) mostrarMensaje("Gesto enviado: $jugada\nRevisa que el bot haya respondido.", false, true)
+                        else mostrarMensaje("Android canceló el gesto. No se hizo la jugada.", false, true)
+                    }
+                }
+            }
+        })
+        capa.addView(Button(this).apply {
+            text = "Cancelar"
+            setOnClickListener { cerrarVistaPrevia() }
+        })
+        agregarPanel(capa, true)
+    }
+
     private fun mostrarResultado(fen: String, r: Resultado) {
         val j = r.jugada
         if (j == null || j.length < 4) {
@@ -490,6 +592,7 @@ class FloatingService : Service() {
             botonMenu("3. Leer posición") { leerPosicion() },
             botonMenu("4. Mejor jugada (precisa)") { calcularMejorJugada(1500, "precisa") },
             botonMenu("5. Mejor jugada (rápida)") { calcularMejorJugada(500, "rápida") },
+            botonMenu("6. Ejecutar una jugada") { ejecutarUnaJugada() },
             botonMenu("Cerrar") { cerrarVistaPrevia() }
         )
         for (b in opciones) {
