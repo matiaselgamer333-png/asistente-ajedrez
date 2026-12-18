@@ -38,27 +38,31 @@ class AjedrezAccessibilityService : AccessibilityService() {
         duracionMs: Long = 280L,
         alTerminar: (Boolean) -> Unit
     ) {
-        val path = Path().apply {
-            moveTo(x1, y1)
-            lineTo(x2, y2)
-        }
-        val gesto = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, duracionMs))
-            .build()
-        val enviado = dispatchGesture(
-            gesto,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    alTerminar(true)
-                }
+        try {
+            val path = Path().apply {
+                moveTo(x1, y1)
+                lineTo(x2, y2)
+            }
+            val gesto = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, duracionMs))
+                .build()
+            val enviado = dispatchGesture(
+                gesto,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        alTerminar(true)
+                    }
 
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    alTerminar(false)
-                }
-            },
-            handler
-        )
-        if (!enviado) alTerminar(false)
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        alTerminar(false)
+                    }
+                },
+                handler
+            )
+            if (!enviado) alTerminar(false)
+        } catch (e: Exception) {
+            alTerminar(false)
+        }
     }
 
     override fun onDestroy() {
