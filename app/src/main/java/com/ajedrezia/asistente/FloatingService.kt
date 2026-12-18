@@ -292,16 +292,28 @@ class FloatingService : Service() {
                 mostrarMensaje("No se pudo capturar la pantalla.", false, true)
                 return@capturarSinBoton
             }
-            val g = BoardRecognizer.leer(bmp, tableroActual())
-            val fen = BoardRecognizer.aFen(g)
-            if (fen == null) {
-                mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
-                return@capturarSinBoton
-            }
-            mostrarMensaje("Pensando ($nombreModo)...", false, true)
             Thread {
-                val r = motor.mejorJugada(fen, milisegundos)
-                handler.post { mostrarResultado(fen, r) }
+                try {
+                    val g = BoardRecognizer.leer(bmp, tableroActual())
+                    val fen = BoardRecognizer.aFen(g)
+                    handler.post {
+                        if (fen == null) {
+                            mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
+                        } else {
+                            mostrarMensaje("Pensando ($nombreModo)...", false, true)
+                            Thread {
+                                try {
+                                    val r = motor.mejorJugada(fen, milisegundos)
+                                    handler.post { mostrarResultado(fen, r) }
+                                } catch (e: Exception) {
+                                    handler.post { mostrarMensaje("Error del motor:\n${e.message ?: "error desconocido"}", false, true) }
+                                }
+                            }.start()
+                        }
+                    }
+                } catch (e: Exception) {
+                    handler.post { mostrarMensaje("No se pudo leer el tablero:\n${e.message ?: "error desconocido"}", false, true) }
+                }
             }.start()
         }
     }
@@ -326,32 +338,40 @@ class FloatingService : Service() {
                 mostrarMensaje("No se pudo capturar la pantalla.", false, true)
                 return@capturarSinBoton
             }
-            val g = BoardRecognizer.leer(bmp, tableroActual())
-            val fen = BoardRecognizer.aFen(g)
-            if (fen == null) {
-                mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
-                return@capturarSinBoton
-            }
-            mostrarMensaje("Calculando una jugada para confirmar...", false, true)
             Thread {
                 try {
-                    val r = motor.mejorJugada(fen, 500)
+                    val g = BoardRecognizer.leer(bmp, tableroActual())
+                    val fen = BoardRecognizer.aFen(g)
                     handler.post {
-                        try {
-                            val j = r.jugada
-                            if (j == null || j.length < 4) {
-                                mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
-                            } else {
-                                mostrarConfirmacionJugada(fen, j, r.evaluacion)
-                            }
-                        } catch (e: Exception) {
-                            mostrarMensaje("No se pudo preparar la jugada:\n${e.message ?: "error desconocido"}", false, true)
+                        if (fen == null) {
+                            mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
+                        } else {
+                            mostrarMensaje("Calculando una jugada para confirmar...", false, true)
+                            Thread {
+                                try {
+                                    val r = motor.mejorJugada(fen, 500)
+                                    handler.post {
+                                        try {
+                                            val j = r.jugada
+                                            if (j == null || j.length < 4) {
+                                                mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
+                                            } else {
+                                                mostrarConfirmacionJugada(fen, j, r.evaluacion)
+                                            }
+                                        } catch (e: Exception) {
+                                            mostrarMensaje("No se pudo preparar la jugada:\n${e.message ?: "error desconocido"}", false, true)
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    handler.post {
+                                        mostrarMensaje("Error del motor:\n${e.message ?: "error desconocido"}", false, true)
+                                    }
+                                }
+                            }.start()
                         }
                     }
                 } catch (e: Exception) {
-                    handler.post {
-                        mostrarMensaje("Error del motor:\n${e.message ?: "error desconocido"}", false, true)
-                    }
+                    handler.post { mostrarMensaje("No se pudo leer el tablero:\n${e.message ?: "error desconocido"}", false, true) }
                 }
             }.start()
         }
