@@ -334,13 +334,23 @@ class FloatingService : Service() {
             }
             mostrarMensaje("Calculando una jugada para confirmar...", false, true)
             Thread {
-                val r = motor.mejorJugada(fen, 500)
-                handler.post {
-                    val j = r.jugada
-                    if (j == null || j.length < 4) {
-                        mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
-                    } else {
-                        mostrarConfirmacionJugada(fen, j, r.evaluacion)
+                try {
+                    val r = motor.mejorJugada(fen, 500)
+                    handler.post {
+                        try {
+                            val j = r.jugada
+                            if (j == null || j.length < 4) {
+                                mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
+                            } else {
+                                mostrarConfirmacionJugada(fen, j, r.evaluacion)
+                            }
+                        } catch (e: Exception) {
+                            mostrarMensaje("No se pudo preparar la jugada:\n${e.message ?: "error desconocido"}", false, true)
+                        }
+                    }
+                } catch (e: Exception) {
+                    handler.post {
+                        mostrarMensaje("Error del motor:\n${e.message ?: "error desconocido"}", false, true)
                     }
                 }
             }.start()
@@ -391,11 +401,20 @@ class FloatingService : Service() {
             setOnClickListener {
                 cerrarVistaPrevia()
                 mostrarMensaje("Ejecutando $jugada...", false, true)
-                AjedrezAccessibilityService.instancia?.arrastrar(desde.first, desde.second, hasta.first, hasta.second) { ok ->
-                    handler.post {
-                        if (ok) mostrarMensaje("Gesto enviado: $jugada\nRevisa que el bot haya respondido.", false, true)
-                        else mostrarMensaje("Android canceló el gesto. No se hizo la jugada.", false, true)
+                try {
+                    val servicio = AjedrezAccessibilityService.instancia
+                    if (servicio == null) {
+                        mostrarMensaje("El servicio de accesibilidad se desconectó. Actívalo de nuevo y vuelve a intentar.", false, true)
+                    } else {
+                        servicio.arrastrar(desde.first, desde.second, hasta.first, hasta.second) { ok ->
+                            handler.post {
+                                if (ok) mostrarMensaje("Gesto enviado: $jugada\nRevisa que el bot haya respondido.", false, true)
+                                else mostrarMensaje("Android canceló el gesto. No se hizo la jugada.", false, true)
+                            }
+                        }
                     }
+                } catch (e: Exception) {
+                    mostrarMensaje("No se pudo enviar el gesto:\n${e.message ?: "error desconocido"}", false, true)
                 }
             }
         })
