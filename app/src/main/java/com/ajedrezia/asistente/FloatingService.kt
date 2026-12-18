@@ -24,7 +24,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -318,65 +317,6 @@ class FloatingService : Service() {
         }
     }
 
-    private fun ejecutarUnaJugada() {
-        if (AjedrezAccessibilityService.instancia == null) {
-            mostrarMensaje("Activa primero el servicio de accesibilidad de Asistente Ajedrez.", false)
-            try {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            } catch (e: Exception) {
-            }
-            return
-        }
-        if (!BoardRecognizer.listo()) {
-            mostrarMensaje("Primero usa \"Aprender piezas\"\ncon la posición inicial.", false)
-            return
-        }
-        capturarSinBoton { bmp ->
-            if (bmp == null) {
-                mostrarMensaje("No se pudo capturar la pantalla.", false, true)
-                return@capturarSinBoton
-            }
-            Thread {
-                try {
-                    val g = BoardRecognizer.leer(bmp, tableroActual())
-                    val fen = BoardRecognizer.aFen(g)
-                    handler.post {
-                        if (fen == null) {
-                            mostrarMensaje("No encontré un rey de cada color.\nRevisa la calibración.", false, true)
-                        } else {
-                            mostrarMensaje("Calculando una jugada para confirmar...", false, true)
-                            Thread {
-                                try {
-                                    val r = motor.mejorJugada(fen, 500)
-                                    handler.post {
-                                        try {
-                                            val j = r.jugada
-                                            if (j == null || j.length < 4) {
-                                                mostrarMensaje(r.error ?: "El motor no dio ninguna jugada.", false, true)
-                                            } else {
-                                                mostrarConfirmacionJugada(fen, j, r.evaluacion)
-                                            }
-                                        } catch (e: Exception) {
-                                            mostrarMensaje("No se pudo preparar la jugada:\n${e.message ?: "error desconocido"}", false, true)
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    handler.post {
-                                        mostrarMensaje("Error del motor:\n${e.message ?: "error desconocido"}", false, true)
-                                    }
-                                }
-                            }.start()
-                        }
-                    }
-                } catch (e: Exception) {
-                    handler.post { mostrarMensaje("No se pudo leer el tablero:\n${e.message ?: "error desconocido"}", false, true) }
-                }
-            }.start()
-        }
-    }
-
     private fun mostrarConfirmacionJugada(fen: String, jugada: String, evaluacion: String) {
         val blancasAbajo = fen.split(" ")[1] == "w"
         val t = tableroActual()
@@ -631,7 +571,6 @@ class FloatingService : Service() {
             botonMenu("3. Leer posición") { leerPosicion() },
             botonMenu("4. Mejor jugada (precisa)") { calcularMejorJugada(1500, "precisa") },
             botonMenu("5. Mejor jugada (rápida)") { calcularMejorJugada(500, "rápida") },
-            botonMenu("6. Ejecutar una jugada") { ejecutarUnaJugada() },
             botonMenu("Cerrar") { cerrarVistaPrevia() }
         )
         for (b in opciones) {
